@@ -28,6 +28,7 @@ import (
 	"io"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,78 +36,186 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newCmdTestSession starts a session running the given shell command, the output
-// pipes are created by StartCmd, but nothing is forwarding the output yet.
-func newCmdTestSession(t *testing.T, script string) *sessionContext {
+type pythonInterpreter struct {
+	name string
+	path string
+	args []string
+}
+
+func findPythons(t *testing.T) []pythonInterpreter {
+	t.Helper()
+
+	type candidate struct {
+		path        string
+		args        []string
+		expectedVer string
+	}
+
+	candidates := []candidate{
+		{path: "python3", expectedVer: "3"},
+		{path: "python2", expectedVer: "2"},
+	}
+
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates,
+			candidate{path: "py", args: []string{"-3"}, expectedVer: "3"},
+			candidate{path: "py", args: []string{"-2"}, expectedVer: "2"},
+		)
+	}
+
+	// Fall back to the default Python interpreter.
+	candidates = append(candidates, candidate{path: "python"})
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates, candidate{path: "py"})
+	}
+
+	var interpreters []pythonInterpreter
+	found := make(map[string]bool)
+
+	for _, candidate := range candidates {
+		if candidate.expectedVer != "" && found[candidate.expectedVer] {
+			continue
+		}
+
+		path, err := exec.LookPath(candidate.path)
+		if err != nil {
+			continue
+		}
+
+		args := append([]string(nil), candidate.args...)
+		args = append(args, "-c", "import sys; sys.stdout.write(str(sys.version_info[0]))")
+
+		output, err := exec.Command(path, args...).Output()
+		if err != nil {
+			continue
+		}
+
+		version := strings.TrimSpace(string(output))
+		if version != "2" && version != "3" {
+			continue
+		}
+
+		if candidate.expectedVer != "" && version != candidate.expectedVer {
+			continue
+		}
+
+		if found[version] {
+			continue
+		}
+
+		found[version] = true
+		interpreters = append(interpreters, pythonInterpreter{
+			name: "Python" + version,
+			path: path,
+			args: candidate.args,
+		})
+	}
+
+	if len(interpreters) == 0 {
+		t.Skip("Python 2 or Python 3 is not available")
+	}
+
+	return interpreters
+}
+
+func (python pythonInterpreter) command(script string) *exec.Cmd {
+	args := append([]string(nil), python.args...)
+	args = append(args, "-c", script)
+	return exec.Command(python.path, args...)
+}
+
+func newPythonTestSession(t *testing.T, python pythonInterpreter, script string) *sessionContext {
 	t.Helper()
 
 	sess, cleanup := newTestSessionContext(false, false, maxPendingOutputLines)
 	t.Cleanup(cleanup)
 
 	sess.id = 1
-	sess.cmd = exec.Command("sh", "-c", script)
+	sess.cmd = python.command(script)
 	return sess
 }
 
 func TestSessionOutputPipesAfterWait(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the test uses a unix shell command")
+	for _, python := range findPythons(t) {
+		t.Run(python.name, func(t *testing.T) {
+			sess := newPythonTestSession(t, python, `
+import os
+import sys
+
+os.write(1, b"stdout-marker")
+os.write(2, b"stderr-marker")
+sys.exit(7)
+`)
+
+			require.NoError(t, sess.StartCmd())
+
+			t.Cleanup(func() {
+				if sess.stdout != nil {
+					_ = sess.stdout.Close()
+				}
+				if sess.stderr != nil {
+					_ = sess.stderr.Close()
+				}
+			})
+
+			_ = sess.cmd.Wait()
+
+			stdout, err := io.ReadAll(sess.stdout)
+			require.NoError(t, err)
+			assert.Equal(t, "stdout-marker", string(stdout))
+
+			stderr, err := io.ReadAll(sess.stderr)
+			require.NoError(t, err)
+			assert.Equal(t, "stderr-marker", string(stderr))
+
+			assert.Equal(t, 7, sess.cmd.ProcessState.ExitCode())
+		})
 	}
-
-	sess := newCmdTestSession(t, "/bin/echo -n stdout-marker; /bin/echo -n stderr-marker >&2; exit 7")
-
-	require.NoError(t, sess.StartCmd())
-
-	t.Cleanup(func() {
-		if sess.stdout != nil {
-			_ = sess.stdout.Close()
-		}
-		if sess.stderr != nil {
-			_ = sess.stderr.Close()
-		}
-	})
-
-	_ = sess.cmd.Wait()
-
-	stdout, err := io.ReadAll(sess.stdout)
-	require.NoError(t, err)
-	assert.Equal(t, "stdout-marker", string(stdout))
-
-	stderr, err := io.ReadAll(sess.stderr)
-	require.NoError(t, err)
-	assert.Equal(t, "stderr-marker", string(stderr))
-
-	assert.Equal(t, 7, sess.cmd.ProcessState.ExitCode())
 }
 
 func TestSessionWaitWithDescendant(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the test uses a unix shell command")
-	}
+	for _, python := range findPythons(t) {
+		t.Run(python.name, func(t *testing.T) {
 
-	oldTimeout := outputForwardTimeout
-	outputForwardTimeout = 300 * time.Millisecond
-	defer func() { outputForwardTimeout = oldTimeout }()
+			oldTimeout := outputForwardTimeout
+			outputForwardTimeout = 300 * time.Millisecond
+			defer func() {
+				outputForwardTimeout = oldTimeout
+			}()
 
-	sess := newCmdTestSession(t, "(sleep 0.1; /bin/echo -n stdout-marker; sleep 2) & exit 0")
+			sess := newPythonTestSession(t, python, `
+import subprocess
+import sys
 
-	require.NoError(t, sess.StartCmd())
+child_script = (
+    "import os, time; "
+    "time.sleep(0.1); "
+    "os.write(1, b'stdout-marker'); "
+    "time.sleep(2)"
+)
 
-	stream := newMockStream()
-	sess.outForwarder = sess.newOutputForwarder("stdout", sess.stdout, stream)
-	sess.outWG.Go(sess.outForwarder.forward)
+subprocess.Popen([sys.executable, "-c", child_script])
+`)
 
-	done := make(chan struct{})
-	go func() {
-		sess.Wait()
-		close(done)
-	}()
+			require.NoError(t, sess.StartCmd())
 
-	select {
-	case <-done:
-		assert.Equal(t, "stdout-marker", stream.String())
-	case <-time.After(time.Second):
-		t.Fatal("Wait did not return after the output forward timeout")
+			stream := newMockStream()
+			sess.outForwarder = sess.newOutputForwarder("stdout", sess.stdout, stream)
+			sess.outWG.Go(sess.outForwarder.forward)
+
+			done := make(chan struct{})
+			go func() {
+				sess.Wait()
+				close(done)
+			}()
+
+			select {
+			case <-done:
+				assert.Equal(t, "stdout-marker", stream.String())
+			case <-time.After(time.Second):
+				t.Fatal("Wait did not return after the output forward timeout")
+			}
+		})
 	}
 }
 
@@ -115,30 +224,53 @@ func TestSessionWaitWithDescendantPTY(t *testing.T) {
 		t.Skip("Linux-specific test: only Linux PTYs block when a descendant holds stdout")
 	}
 
-	oldTimeout := outputForwardTimeout
-	outputForwardTimeout = 300 * time.Millisecond
-	defer func() { outputForwardTimeout = oldTimeout }()
+	for _, python := range findPythons(t) {
+		t.Run(python.name, func(t *testing.T) {
+			oldTimeout := outputForwardTimeout
+			outputForwardTimeout = 300 * time.Millisecond
+			defer func() {
+				outputForwardTimeout = oldTimeout
+			}()
 
-	sess := newCmdTestSession(t, `python3 -c 'import os, subprocess; os.setsid(); `+
-		`subprocess.Popen(["sh", "-c", "sleep 0.1; /bin/echo -n stdout-marker; sleep 2"])'`)
+			sess := newPythonTestSession(t, python, `
+import os
+import subprocess
+import sys
 
-	require.NoError(t, sess.StartPty())
+child_script = """
+import os
+import time
 
-	stream := newMockStream()
-	sess.outForwarder = sess.newOutputForwarder("stdout", sess.stdout, stream)
-	sess.outWG.Go(sess.outForwarder.forward)
+time.sleep(0.1)
+os.write(1, b"stdout-marker")
+time.sleep(2)
+"""
 
-	done := make(chan struct{})
-	go func() {
-		sess.Wait()
-		close(done)
-	}()
+subprocess.Popen(
+    [sys.executable, "-c", child_script],
+    preexec_fn=os.setsid
+)
+`)
 
-	select {
-	case <-done:
-		assert.Equal(t, "stdout-marker", stream.String())
-	case <-time.After(time.Second):
-		t.Fatal("Wait did not return after the output forward timeout")
+			require.NoError(t, sess.StartPty())
+
+			stream := newMockStream()
+			sess.outForwarder = sess.newOutputForwarder("stdout", sess.stdout, stream)
+			sess.outWG.Go(sess.outForwarder.forward)
+
+			done := make(chan struct{})
+			go func() {
+				sess.Wait()
+				close(done)
+			}()
+
+			select {
+			case <-done:
+				assert.Equal(t, "stdout-marker", stream.String())
+			case <-time.After(time.Second):
+				t.Fatal("Wait did not return after the output forward timeout")
+			}
+		})
 	}
 }
 
