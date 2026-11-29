@@ -33,7 +33,7 @@ import (
 	"strings"
 )
 
-const kTsshdVersion = "0.1.10"
+const kTsshdVersion = "0.1.11"
 
 const kTsshdProtocol = 3
 
