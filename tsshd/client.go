@@ -1290,6 +1290,7 @@ func (s *SshUdpSession) exit(code int) {
 // WindowChange informs the remote host about a terminal window dimension
 // change to height rows and width columns.
 func (s *SshUdpSession) WindowChange(height, width int) error {
+	s.client.debug("session [%d] window change to (%d, %d)", s.id, width, height)
 	s.height, s.width = height, width
 	return s.client.sendBusMessage("resize", resizeMessage{
 		ID:   s.id,
@@ -1412,6 +1413,7 @@ func (s *SshUdpSession) RequestPty(term string, height, width int, termmodes ssh
 	s.pty = true
 	s.envs["TERM"] = term
 	s.height, s.width = height, width
+	s.client.debug("session [%d] request pty size (%d, %d)", s.id, width, height)
 	return nil
 }
 

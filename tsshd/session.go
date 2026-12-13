@@ -116,6 +116,7 @@ type sessionContext struct {
 	rows           int
 	cmd            *exec.Cmd
 	pty            *tsshdPty
+	ptyRequested   bool
 	mwSess         *middlewareSession
 	outWG          sync.WaitGroup
 	stdin          io.WriteCloser
@@ -126,6 +127,7 @@ type sessionContext struct {
 	waitDone       chan struct{}
 	waitCancel     chan struct{}
 	waitMutex      sync.Mutex
+	startMutex     sync.Mutex
 	resizeMutex    sync.Mutex
 	server         atomic.Pointer[sshUdpServer]
 	ioStream       *replaceableStream
@@ -138,6 +140,7 @@ type sessionContext struct {
 	screenBuf      chan []byte
 	screenObj      *te.Screen
 	screenMu       sync.Mutex
+	screenBufOnce  sync.Once
 	cleanupMutex   sync.Mutex
 	cleanupFuncs   []func()
 }
@@ -146,6 +149,16 @@ var sessionMutex sync.Mutex
 var sessionMap map[uint64]*sessionContext
 
 func (c *sessionContext) StartMiddleware() error {
+	c.startMutex.Lock()
+	defer c.startMutex.Unlock()
+
+	if c.closed.Load() {
+		return fmt.Errorf("session [%d] is closed", c.id)
+	}
+
+	c.resizeMutex.Lock()
+	defer c.resizeMutex.Unlock()
+
 	stdinReader, stdinWriter := io.Pipe()
 	stdoutReader, stdoutWriter := io.Pipe()
 	stderrReader, stderrWriter := io.Pipe()
@@ -154,6 +167,10 @@ func (c *sessionContext) StartMiddleware() error {
 
 	if sessionHandler == nil {
 		return errors.New("no session handler")
+	}
+
+	if c.mwSess.pty {
+		c.mwSess.ptyState.Window = Window{Width: c.cols, Height: c.rows}
 	}
 
 	go func() {
@@ -168,6 +185,16 @@ func (c *sessionContext) StartMiddleware() error {
 }
 
 func (c *sessionContext) StartPty() error {
+	c.startMutex.Lock()
+	defer c.startMutex.Unlock()
+
+	if c.closed.Load() {
+		return fmt.Errorf("session [%d] is closed", c.id)
+	}
+
+	c.resizeMutex.Lock()
+	defer c.resizeMutex.Unlock()
+
 	var err error
 	c.pty, err = newTsshdPty(c.cmd, c.cols, c.rows)
 	if err != nil {
@@ -177,10 +204,7 @@ func (c *sessionContext) StartPty() error {
 	// Closing the PTY master does not always unblock a blocked Read immediately.
 	// Use a pipe so the output forwarder can be interrupted by closing the pipe
 	// reader instead of depending on the PTY master's Read behavior.
-	stdoutReader, stdoutWriter, err := os.Pipe()
-	if err != nil {
-		return fmt.Errorf("pty stdout pipe failed: %v", err)
-	}
+	stdoutReader, stdoutWriter := io.Pipe()
 
 	go func() {
 		_, _ = io.Copy(stdoutWriter, c.pty.stdout)
@@ -195,6 +219,13 @@ func (c *sessionContext) StartPty() error {
 }
 
 func (c *sessionContext) StartCmd() error {
+	c.startMutex.Lock()
+	defer c.startMutex.Unlock()
+
+	if c.closed.Load() {
+		return fmt.Errorf("session [%d] is closed", c.id)
+	}
+
 	var err error
 	if c.stdin, err = c.cmd.StdinPipe(); err != nil {
 		return fmt.Errorf("cmd stdin pipe failed: %v", err)
@@ -361,6 +392,24 @@ func (c *sessionContext) onReconnected() {
 }
 
 func (c *sessionContext) forwardIO(server *sshUdpServer, ioStream, errStream Stream) {
+	c.startMutex.Lock()
+	defer c.startMutex.Unlock()
+
+	if c.closed.Load() {
+		_ = ioStream.Close()
+		_ = errStream.Close()
+		if c.stdin != nil {
+			_ = c.stdin.Close()
+		}
+		if c.stdout != nil {
+			_ = c.stdout.Close()
+		}
+		if c.stderr != nil {
+			_ = c.stderr.Close()
+		}
+		return
+	}
+
 	if server.args.Attachable {
 		c.ioStream = newReplaceableStream(ioStream)
 		ioStream = c.ioStream
@@ -415,16 +464,38 @@ func (c *sessionContext) Wait() {
 
 	// Close screenBuf only after all output forwarders have finished, because
 	// they may still write to it while draining the remaining process output.
-	if c.screenBuf != nil {
-		close(c.screenBuf)
-	}
+	c.closeScreenBuf()
 
 	debug("session [%d] output wait completed", c.id)
 }
 
+func (c *sessionContext) closeScreenBuf() {
+	if c.screenBuf != nil {
+		c.screenBufOnce.Do(func() {
+			close(c.screenBuf)
+		})
+	}
+}
+
 func (c *sessionContext) Close() {
-	if !c.closed.CompareAndSwap(false, true) {
+	// Keep the lock order consistent with StartMiddleware, StartPty, StartCmd,
+	// forwardIO, and attachSession: acquire startMutex first. Operations that
+	// also need resizeMutex or attachMutex acquire those locks afterward.
+	// Release locks in reverse order. This ensures that startup, attachment,
+	// and any in-progress resize finish before the session is marked as closed.
+	c.startMutex.Lock()
+	c.resizeMutex.Lock()
+	closing := c.closed.CompareAndSwap(false, true)
+	closeScreenBuf := closing && c.outForwarder == nil && c.errForwarder == nil
+	c.resizeMutex.Unlock()
+	c.startMutex.Unlock()
+	if !closing {
 		return
+	}
+
+	// If no output forwarders were started, no goroutine can write to screenBuf.
+	if closeScreenBuf {
+		c.closeScreenBuf()
 	}
 
 	sessionMutex.Lock()
@@ -474,24 +545,44 @@ func (c *sessionContext) Close() {
 }
 
 func (c *sessionContext) SetSize(cols, rows int, redraw bool, discardOutput bool, discardMarker []byte) error {
+	c.resizeMutex.Lock()
+	defer c.resizeMutex.Unlock()
+
 	if c.closed.Load() {
+		// Ignore resize requests that arrive after the session has been closed.
+		debug("session [%d] set size (%d, %d) after close", c.id, cols, rows)
+		return nil
+	}
+
+	if !c.ptyRequested {
+		return fmt.Errorf("session [%d] is not a pty session", c.id)
+	}
+
+	if !c.started {
+		debug("session [%d] set size (%d, %d) before start", c.id, cols, rows)
+		if cols == 0 && rows == 0 { // (0,0) means redraw only without changing terminal size.
+			return nil
+		}
+		// The PTY has not been initialized yet. Cache the requested size so StartPty can use it when creating the PTY.
+		c.cols, c.rows = cols, rows
+		// Keep the screen snapshot dimensions in sync with the PTY size.
+		if c.screenObj != nil {
+			c.screenMu.Lock()
+			c.screenObj.Resize(rows, cols)
+			c.screenMu.Unlock()
+		}
 		return nil
 	}
 
 	var resize func(cols, rows int) error
 	if c.mwSess != nil {
-		if c.mwSess.pty {
-			resize = c.mwSess.Resize
-		}
+		resize = c.mwSess.Resize
 	} else if c.pty != nil {
 		resize = c.pty.Resize
 	}
 	if resize == nil {
-		return fmt.Errorf("session [%d] is not pty", c.id)
+		return fmt.Errorf("session [%d] resize func is nil", c.id)
 	}
-
-	c.resizeMutex.Lock()
-	defer c.resizeMutex.Unlock()
 
 	if cols == 0 && rows == 0 { // (0,0) means redraw only without changing terminal size.
 		cols, rows = c.cols, c.rows
@@ -673,7 +764,6 @@ func (s *sshUdpServer) handleSessionEvent(stream Stream) {
 	if s.args.Attachable {
 		// Each session is started only once since duplicate session IDs are rejected,
 		// ensuring this block executes a single time without concurrency.
-		sess.waitDone = make(chan struct{})
 		go func() {
 			sess.Wait()
 			sess.Close()
@@ -717,7 +807,11 @@ func newSessionContext(server *sshUdpServer, msg *startMessage) (*sessionContext
 		mwSess:        mwSess,
 		cols:          msg.Cols,
 		rows:          msg.Rows,
+		ptyRequested:  msg.Pty,
 		clientChecker: newReplaceableTimeoutChecker(server.clientChecker),
+	}
+	if server.args.Attachable {
+		sess.waitDone = make(chan struct{})
 	}
 	sess.server.Store(server)
 

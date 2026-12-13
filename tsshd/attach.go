@@ -359,12 +359,17 @@ func (s *sshUdpServer) attachSession(ioStream, errStream Stream, msg *startMessa
 		return nil, 0, fmt.Errorf("session [%d] not found", msg.ID)
 	}
 
+	// Serialize attachment with session startup and shutdown.
+	// This prevents attachment from racing with session initialization
+	// or proceeding while the session is being closed.
+	sess.startMutex.Lock()
+	defer sess.startMutex.Unlock()
+
 	if sess.closed.Load() {
 		return nil, 0, fmt.Errorf("session [%d] is closed", msg.ID)
 	}
 
-	pty := (sess.mwSess != nil && sess.mwSess.pty) || sess.pty != nil
-	if msg.Pty && !pty {
+	if msg.Pty && !sess.ptyRequested {
 		return nil, ErrNotPty, errors.New("not a pty session")
 	}
 
@@ -406,7 +411,7 @@ func (s *sshUdpServer) attachSession(ioStream, errStream Stream, msg *startMessa
 	sess.ioStream.swap(outStream)
 	sess.errStream.swap(errStream)
 
-	if pty {
+	if sess.ptyRequested {
 		sess.resizeMutex.Lock()
 		cols, rows := sess.cols, sess.rows
 		sess.resizeMutex.Unlock()
