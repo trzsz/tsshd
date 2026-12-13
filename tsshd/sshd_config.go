@@ -322,7 +322,9 @@ func evalMatchConditions(conds map[string][]string, user string, groups []string
 			// Be conservative: applying a Match block with criteria that we
 			// cannot evaluate may unintentionally relax security-sensitive
 			// options such as AllowTcpForwarding or DisableForwarding.
-			warning("sshd_config: unsupported Match criteria [%s] in [%s], ignoring Match block", key, sshdConfigPath)
+			//
+			// Log at debug level to avoid noisy warnings for unimplemented features.
+			debug("sshd_config: unsupported Match criteria [%s] in [%s], ignoring Match block", key, sshdConfigPath)
 			return false
 		}
 	}
