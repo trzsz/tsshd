@@ -646,7 +646,7 @@ func (p *clientProxy) sendAuthPacket(ctx context.Context, conn PacketConn) error
 	data := make([]byte, 16, 20+kClientNonceSize)
 	binary.BigEndian.PutUint64(data[0:8], p.clientID)
 	binary.BigEndian.PutUint64(data[8:16], p.serialNumber.Load())
-	if p.client.protoVersion >= 3 {
+	if p.client.protoVersion >= kTsshdProtocolSeparateKeys {
 		// Announce the protocol version and the client nonce, so that the
 		// server knows how the following KCP packets are protected before the
 		// first one arrives.
@@ -662,7 +662,7 @@ func (p *clientProxy) sendAuthPacket(ctx context.Context, conn PacketConn) error
 
 func (p *clientProxy) isAuthSuccessful(buf []byte) bool {
 	data := aesDecrypt(p.cipherBlock, buf)
-	if p.client.protoVersion >= 3 {
+	if p.client.protoVersion >= kTsshdProtocolSeparateKeys {
 		// The server echoes the client nonce, so that an acknowledgment
 		// sent to an earlier client with the same server info is not accepted.
 		if len(data) != 16+kClientNonceSize || !bytes.Equal(data[16:], p.clientNonce) {
@@ -901,7 +901,7 @@ func startClientProxy(client *SshUdpClient, opts *UdpClientOptions) (*clientProx
 		udpTraffic:    &trafficStats{},
 		clientNonce:   clientNonce,
 		// Before protocol version 3, KCP cannot tell a replayed packet apart.
-		kcpAliveCheck: opts.ServerInfo.Mode == kUdpModeKCP && client.protoVersion >= 3,
+		kcpAliveCheck: opts.ServerInfo.Mode == kUdpModeKCP && client.protoVersion >= kTsshdProtocolSeparateKeys,
 	}
 	proxy.backendCond = sync.NewCond(&proxy.backendMutex)
 

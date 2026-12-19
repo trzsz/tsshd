@@ -35,7 +35,25 @@ import (
 
 const kTsshdVersion = "0.1.11"
 
-const kTsshdProtocol = 3
+const (
+	// kTsshdProtocol is the current tsshd protocol version.
+	kTsshdProtocol = 4
+
+	// kTsshdProtocolOutputMarker enables marker-based synchronization to discard
+	// stale terminal output when redrawing the screen.
+	kTsshdProtocolOutputMarker = 1
+
+	// kTsshdProtocolCompressZSTD enables Zstandard compression for session output.
+	kTsshdProtocolCompressZSTD = 2
+
+	// kTsshdProtocolSeparateKeys enables separate KCP traffic keys for each direction,
+	// bound to the client ID and a fresh client nonce, with replay protection.
+	kTsshdProtocolSeparateKeys = 3
+
+	// kTsshdProtocolStartCommand sends the original command string to the remote
+	// host for parsing according to its platform-specific command-line rules.
+	kTsshdProtocolStartCommand = 4
+)
 
 // buildTag stores the version tag injected at build time via -ldflags.
 var buildTag = ""

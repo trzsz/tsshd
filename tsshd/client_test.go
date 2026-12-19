@@ -827,3 +827,75 @@ func TestDialUsesSingleTimeoutBudget(t *testing.T) {
 		t.Fatal("server did not receive dial message")
 	}
 }
+
+func TestIsWinPath(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{
+			name: "Windows path",
+			path: `C:\Users\lonny\go\bin\tsshd.exe`,
+			want: true,
+		},
+		{
+			name: "quoted Windows path",
+			path: `"C:\Program Files\tsshd.exe"`,
+			want: true,
+		},
+		{
+			name: "lowercase drive letter",
+			path: `c:\tools\tsshd.exe`,
+			want: true,
+		},
+		{
+			name: "regular command",
+			path: `Git status`,
+			want: false,
+		},
+		{
+			name: "quoted regular command",
+			path: `"Git status"`,
+			want: false,
+		},
+		{
+			name: "empty path",
+			path: "",
+			want: false,
+		},
+		{
+			name: "drive relative path",
+			path: `C:tools\tsshd.exe`,
+			want: true,
+		},
+		{
+			name: "forward slash path",
+			path: `C:/tools/tsshd.exe`,
+			want: true,
+		},
+		{
+			name: "UNC path",
+			path: `\\server\share\tsshd.exe`,
+			want: true,
+		},
+		{
+			name: "quoted UNC path",
+			path: `"\\server\share\tsshd.exe"`,
+			want: true,
+		},
+		{
+			name: "leading whitespace",
+			path: `  "C:\Program Files\tsshd.exe"`,
+			want: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isWinPath(tt.path); got != tt.want {
+				t.Errorf("isWinPath(%q) = %v, want %v", tt.path, got, tt.want)
+			}
+		})
+	}
+}

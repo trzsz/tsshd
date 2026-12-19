@@ -41,6 +41,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/google/shlex"
+	"github.com/trzsz/shellescape"
 	"golang.org/x/sys/unix"
 )
 
@@ -404,4 +405,122 @@ func getForegroundProcess(pgid int) (string, error) {
 	}
 
 	return "", errors.New("no leaf process")
+}
+
+func buildWrappedShellCmd(command, name string, args []string) (*exec.Cmd, error) {
+	if command == "" {
+		// Reconstruct the command from legacy Name/Args.
+		// Quote each argument to prevent unintended shell interpretation.
+		var buf strings.Builder
+		buf.WriteString(quoteShellArg(name))
+
+		for _, arg := range args {
+			buf.WriteByte(' ')
+			buf.WriteString(quoteShellArg(arg))
+		}
+		command = buf.String()
+	}
+
+	return exec.Command("sh", "-c", command), nil
+}
+
+func quoteShellArg(arg string) string {
+	// Preserve tilde expansion while quoting the remaining path.
+	// For example: ~/my dir -> ~/'my dir'
+	if strings.HasPrefix(arg, "~/") {
+		return "~/" + shellescape.Quote(arg[2:])
+	}
+	return shellescape.Quote(arg)
+}
+
+func hasShellMetachar(command string) bool {
+	const (
+		noQuote byte = 0
+		single  byte = '\''
+		double  byte = '"'
+	)
+
+	quote := noQuote
+	wordStart := true
+
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+
+		if quote == single {
+			if c == '\'' {
+				quote = noQuote
+			}
+			continue
+		}
+
+		if quote == double {
+			switch c {
+			case '"':
+				quote = noQuote
+			case '$', '`':
+				// Variable expansion and command substitution also work
+				// inside double quotes.
+				return true
+			case '\\':
+				if i+1 < len(command) {
+					next := command[i+1]
+					switch next {
+					case '$', '`', '"', '\\':
+						i++
+					case '\n':
+						// Backslash-newline continuation.
+						return true
+					}
+				}
+			}
+			continue
+		}
+
+		switch c {
+		case '\\':
+			if i+1 < len(command) {
+				if command[i+1] == '\n' {
+					return true
+				}
+				i++
+				wordStart = false
+			}
+
+		case '\'':
+			quote = single
+			wordStart = false
+
+		case '"':
+			quote = double
+			wordStart = false
+
+		case ' ', '\t':
+			wordStart = true
+
+		case '\n', '\r':
+			return true
+
+		case '#':
+			if wordStart {
+				// A shell comment starts at the beginning of a word.
+				return true
+			}
+			wordStart = false
+
+		case '~':
+			if wordStart {
+				// Tilde expansion.
+				return true
+			}
+			wordStart = false
+
+		case '$', '`', ';', '|', '&', '<', '>', '*', '?', '[', '(', ')':
+			return true
+
+		default:
+			wordStart = false
+		}
+	}
+
+	return false
 }

@@ -156,15 +156,19 @@ type middlewareSession struct {
 	exitCode atomic.Pointer[int]
 }
 
-func newMiddlewareSession(msg *startMessage) *middlewareSession {
-	ctx, cancel := context.WithCancel(context.Background())
-
+func newMiddlewareSession(msg *startMessage) (*middlewareSession, error) {
 	var cmds []string
-	if !msg.Shell {
-		cmds = append(cmds, msg.Name)
-		cmds = append(cmds, msg.Args...)
+	if !msg.Shell && msg.Subs == "" {
+		name, args, err := getStartCommandArgs(msg)
+		if err != nil {
+			return nil, err
+		}
+		cmds = make([]string, 1, len(args)+1)
+		cmds[0] = name
+		cmds = append(cmds, args...)
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
 	return &middlewareSession{
 		ctx:    ctx,
 		cancel: cancel,
@@ -178,7 +182,7 @@ func newMiddlewareSession(msg *startMessage) *middlewareSession {
 		},
 		sizeCh: make(chan Window, 10),
 		waitCh: make(chan struct{}),
-	}
+	}, nil
 }
 
 func (s *middlewareSession) Read(data []byte) (int, error) {

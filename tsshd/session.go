@@ -44,7 +44,6 @@ import (
 
 	"github.com/google/shlex"
 	"github.com/rcarmo/go-te/pkg/te"
-	"github.com/trzsz/shellescape"
 )
 
 var maxSessionID atomic.Uint64
@@ -198,7 +197,7 @@ func (c *sessionContext) StartPty() error {
 	var err error
 	c.pty, err = newTsshdPty(c.cmd, c.cols, c.rows)
 	if err != nil {
-		return fmt.Errorf("shell pty start failed: %v", err)
+		return fmt.Errorf("pty (cols=%d, rows=%d) start failed: %v", c.cols, c.rows, err)
 	}
 
 	// Closing the PTY master does not always unblock a blocked Read immediately.
@@ -778,16 +777,20 @@ func (s *sshUdpServer) handleSessionEvent(stream Stream) {
 }
 
 func newSessionContext(server *sshUdpServer, msg *startMessage) (*sessionContext, error) {
+	var err error
 	var cmd *exec.Cmd
 	var mwSess *middlewareSession
 	if sessionHandler != nil {
-		mwSess = newMiddlewareSession(msg)
+		mwSess, err = newMiddlewareSession(msg)
+		if err != nil {
+			return nil, err
+		}
 	} else {
-		var err error
 		cmd, err = getSessionStartCmd(msg)
 		if err != nil {
 			return nil, fmt.Errorf("build start command failed: %v", err)
 		}
+		cmd.Env = getEnvironments(msg)
 	}
 
 	sessionMutex.Lock()
@@ -940,47 +943,21 @@ func getSessionStartCmd(msg *startMessage) (*exec.Cmd, error) {
 		return getSubsystemCmd(msg.Subs)
 	}
 
-	envs := getEnvironments(msg)
-
 	if !msg.Shell {
-		name := msg.Name
-		args := msg.Args
-		wrap := false
-		if name == "cd" {
-			wrap = true
-		} else if _, err := exec.LookPath(name); err != nil {
-			wrap = true
-		} else {
-			for _, arg := range args {
-				if strings.HasPrefix(arg, "~/") {
-					wrap = true
-					break
-				}
+		name, args, err := getStartCommandArgs(msg)
+		if err != nil {
+			// Fall back to the platform shell if splitting fails (e.g., complex shell syntax or quoting).
+			if msg.Command != "" {
+				return buildWrappedShellCmd(msg.Command, "", nil)
 			}
+			return nil, err
 		}
-		if wrap {
-			re := regexp.MustCompile(`\s`)
-			var buf strings.Builder
-			buf.WriteString(name)
-			for _, arg := range args {
-				buf.WriteByte(' ')
-				if re.MatchString(arg) {
-					buf.WriteString(shellescape.Quote(arg))
-				} else {
-					buf.WriteString(arg)
-				}
-			}
-			if runtime.GOOS == "windows" {
-				name = "cmd"
-				args = []string{"/c", buf.String()}
-			} else {
-				name = "sh"
-				args = []string{"-c", buf.String()}
-			}
+
+		if shouldWrapWithShell(msg.Command, name, args) {
+			return buildWrappedShellCmd(msg.Command, name, args)
 		}
-		cmd := exec.Command(name, args...)
-		cmd.Env = envs
-		return cmd, nil
+
+		return exec.Command(name, args...), nil
 	}
 
 	shell, err := getUserShell()
@@ -991,8 +968,61 @@ func getSessionStartCmd(msg *startMessage) (*exec.Cmd, error) {
 	if runtime.GOOS != "windows" {
 		cmd.Args = []string{"-" + filepath.Base(shell)}
 	}
-	cmd.Env = envs
 	return cmd, nil
+}
+
+func getStartCommandArgs(msg *startMessage) (string, []string, error) {
+	if msg.Command != "" {
+		args, err := splitCommandLine(msg.Command)
+		if err != nil {
+			return "", nil, fmt.Errorf("split start command [%s] failed: %v", msg.Command, err)
+		}
+		if len(args) == 0 || args[0] == "" {
+			return "", nil, fmt.Errorf("start command [%s] is empty", msg.Command)
+		}
+		return args[0], args[1:], nil
+	}
+
+	if msg.Name == "" {
+		return "", nil, fmt.Errorf("start command is empty")
+	}
+	return msg.Name, msg.Args, nil
+}
+
+func shouldWrapWithShell(command, name string, args []string) bool {
+	if name == "cd" || (runtime.GOOS == "windows" && strings.EqualFold(name, "cd")) {
+		return true
+	}
+
+	// Preserve shell syntax when the original command contains metacharacters.
+	if command != "" && hasShellMetachar(command) {
+		return true
+	}
+
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return true
+	}
+	if runtime.GOOS == "windows" {
+		switch strings.ToLower(filepath.Ext(path)) {
+		case ".bat", ".cmd":
+			return true
+		}
+	}
+
+	// Unix shells expand ~/ at the beginning of a word.
+	if runtime.GOOS != "windows" {
+		if strings.HasPrefix(name, "~/") {
+			return true
+		}
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "~/") {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func getEnvironments(msg *startMessage) []string {

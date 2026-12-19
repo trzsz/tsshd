@@ -26,7 +26,9 @@ package tsshd
 
 import (
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -82,10 +84,8 @@ func findPythons(t *testing.T) []pythonInterpreter {
 			continue
 		}
 
-		args := append([]string(nil), candidate.args...)
-		args = append(args, "-c", "import sys; sys.stdout.write(str(sys.version_info[0]))")
-
-		output, err := exec.Command(path, args...).Output()
+		python := pythonInterpreter{path: path, args: candidate.args}
+		output, err := python.command(t, "import sys; sys.stdout.write(str(sys.version_info[0]))").Output()
 		if err != nil {
 			continue
 		}
@@ -118,8 +118,24 @@ func findPythons(t *testing.T) []pythonInterpreter {
 	return interpreters
 }
 
-func (python pythonInterpreter) command(script string) *exec.Cmd {
+func (python pythonInterpreter) command(t *testing.T, script string) *exec.Cmd {
+	t.Helper()
+
 	args := append([]string(nil), python.args...)
+
+	if runtime.GOOS == "windows" {
+		switch strings.ToLower(filepath.Ext(python.path)) {
+		case ".bat", ".cmd":
+			scriptPath := filepath.Join(t.TempDir(), "script.py")
+			require.NoError(t, os.WriteFile(scriptPath, []byte(script), 0o600))
+
+			args = append(args, scriptPath)
+			cmd, err := buildWrappedShellCmd("", python.path, args)
+			require.NoError(t, err)
+			return cmd
+		}
+	}
+
 	args = append(args, "-c", script)
 	return exec.Command(python.path, args...)
 }
@@ -131,7 +147,7 @@ func newPythonTestSession(t *testing.T, python pythonInterpreter, script string)
 	t.Cleanup(cleanup)
 
 	sess.id = 1
-	sess.cmd = python.command(script)
+	sess.cmd = python.command(t, script)
 	return sess
 }
 

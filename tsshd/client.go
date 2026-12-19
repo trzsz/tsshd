@@ -39,6 +39,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/buildkite/shellwords"
 	"github.com/google/shlex"
 	"golang.org/x/crypto/ssh"
 )
@@ -1150,22 +1151,50 @@ func (s *SshUdpSession) Run(cmd string) error {
 
 // Start runs cmd on the remote host
 func (s *SshUdpSession) Start(cmd string) error {
-	args, err := shlex.Split(cmd)
-	if err != nil {
-		return fmt.Errorf("split cmd [%s] failed: %w", cmd, err)
+	if strings.TrimSpace(cmd) == "" {
+		return errors.New("start with empty command")
 	}
-	if len(args) == 0 {
-		return fmt.Errorf("cmd [%s] is empty", cmd)
-	}
+
 	msg := startMessage{
 		ID:    s.id,
 		Pty:   s.pty,
 		Shell: false,
-		Name:  args[0],
-		Args:  args[1:],
+		Cols:  s.width,
+		Rows:  s.height,
 		Envs:  s.envs,
 	}
+
+	if s.client.protoVersion >= kTsshdProtocolStartCommand {
+		msg.Command = cmd
+	} else {
+		var err error
+		var args []string
+		if isWinPath(cmd) {
+			args, err = shellwords.SplitBatch(cmd)
+		} else {
+			args, err = shlex.Split(cmd)
+		}
+		if err != nil {
+			return fmt.Errorf("split start command [%s] failed: %w", cmd, err)
+		}
+		if len(args) == 0 || args[0] == "" {
+			return fmt.Errorf("start command [%s] is empty", cmd)
+		}
+		msg.Name, msg.Args = args[0], args[1:]
+	}
+
 	return s.startSession(&msg)
+}
+
+func isWinPath(path string) bool {
+	path = strings.TrimPrefix(strings.TrimSpace(path), `"`)
+
+	if strings.HasPrefix(path, `\\`) {
+		return true
+	}
+
+	return len(path) >= 2 && path[1] == ':' &&
+		((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z'))
 }
 
 func (s *SshUdpSession) startSession(msg *startMessage) error {
@@ -1447,7 +1476,11 @@ func (s *SshUdpSession) SendRequest(name string, wantReply bool, payload []byte)
 func (s *SshUdpSession) RequestSubsystem(name string) error {
 	msg := startMessage{
 		ID:   s.id,
+		Pty:  s.pty,
 		Subs: name,
+		Cols: s.width,
+		Rows: s.height,
+		Envs: s.envs,
 	}
 	return s.startSession(&msg)
 }
@@ -1462,7 +1495,7 @@ func (s *SshUdpSession) RedrawScreen(discardPreviousOutput bool) error {
 	}
 
 	var marker []byte
-	if discardPreviousOutput && s.client.protoVersion >= 1 {
+	if discardPreviousOutput && s.client.protoVersion >= kTsshdProtocolOutputMarker {
 		// The marker should not contain '\n' or '\r'.
 		// Otherwise it may be split by the server's output caching logic,
 		// causing part of the marker to be sent while the remaining bytes

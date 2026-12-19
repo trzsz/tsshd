@@ -110,14 +110,27 @@ func (p *tsshdPty) Redraw() error {
 }
 
 func newTsshdPty(cmd *exec.Cmd, cols, rows int) (*tsshdPty, error) {
-	var cmdLine strings.Builder
-	for _, arg := range cmd.Args {
-		if cmdLine.Len() > 0 {
-			cmdLine.WriteString(" ")
-		}
-		cmdLine.WriteString(windows.EscapeArg(arg))
+	commandLine := ""
+	if cmd.SysProcAttr != nil {
+		commandLine = cmd.SysProcAttr.CmdLine
 	}
-	cpty, err := conpty.Start(cmdLine.String(), conpty.ConPtyDimensions(cols, rows), conpty.ConPtyEnv(cmd.Env))
+
+	if commandLine == "" {
+		args := cmd.Args
+		if len(args) == 0 {
+			args = []string{cmd.Path}
+		}
+		var cmdLine strings.Builder
+		for _, arg := range args {
+			if cmdLine.Len() > 0 {
+				cmdLine.WriteString(" ")
+			}
+			cmdLine.WriteString(windows.EscapeArg(arg))
+		}
+		commandLine = cmdLine.String()
+	}
+
+	cpty, err := conpty.Start(commandLine, conpty.ConPtyDimensions(cols, rows), conpty.ConPtyEnv(cmd.Env))
 	if err != nil {
 		return nil, err
 	}
@@ -306,4 +319,101 @@ out:
 	}
 
 	return "", errors.New("no leaf process")
+}
+
+func buildWrappedShellCmd(command, name string, args []string) (*exec.Cmd, error) {
+	if command == "" {
+		// Reconstruct the command from legacy Name/Args.
+		parts := make([]string, 0, len(args)+1)
+
+		parts = append(parts, name)
+		parts = append(parts, args...)
+
+		quoted := make([]string, 0, len(parts))
+		for _, arg := range parts {
+			escaped, err := quoteCmdArg(arg)
+			if err != nil {
+				return nil, err
+			}
+			quoted = append(quoted, escaped)
+		}
+
+		command = strings.Join(quoted, " ")
+	}
+
+	comspec := os.Getenv("COMSPEC")
+	if comspec == "" {
+		comspec = "cmd.exe"
+	}
+
+	cmd := exec.Command(comspec)
+
+	// SysProcAttr.CmdLine contains the complete command line,
+	// so Args must be empty.
+	cmd.Args = nil
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CmdLine: `"` + cmd.Path + `" /d /v:off /s /c "` + command + `"`,
+	}
+
+	return cmd, nil
+}
+
+func quoteCmdArg(arg string) (string, error) {
+	if strings.ContainsAny(arg, "\r\n") {
+		return "", errors.New("legacy command argument contains a line break")
+	}
+
+	if strings.Count(arg, `"`)%2 != 0 {
+		return "", errors.New("legacy command argument contains an unmatched double quote")
+	}
+
+	// A quote combined with CMD metacharacters cannot be reliably
+	// reconstructed using ordinary Windows argument escaping.
+	if strings.Contains(arg, `"`) &&
+		strings.ContainsAny(arg, "&|<>()^") {
+		return "", errors.New("cannot safely quote legacy command argument for cmd.exe")
+	}
+
+	// CMD metacharacters must be protected from command interpretation.
+	// Double quotes protect these characters, including spaces.
+	if strings.ContainsAny(arg, "&|<>()^") {
+		trailing := len(arg) - len(strings.TrimRight(arg, `\`))
+		return `"` + arg[:len(arg)-trailing] +
+			strings.Repeat(`\`, trailing*2) + `"`, nil
+	}
+
+	return syscall.EscapeArg(arg), nil
+}
+
+func hasShellMetachar(command string) bool {
+	inDouble := false
+
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+
+		// CMD expands %VAR% both inside and outside double quotes.
+		if c == '%' {
+			return true
+		}
+
+		if c == '\r' || c == '\n' {
+			return true
+		}
+
+		if c == '"' {
+			inDouble = !inDouble
+			continue
+		}
+
+		if inDouble {
+			continue
+		}
+
+		switch c {
+		case '|', '&', '<', '>', '^', '(', ')':
+			return true
+		}
+	}
+
+	return false
 }

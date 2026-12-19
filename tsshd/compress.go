@@ -43,7 +43,7 @@ const kZstdCompressWindow = 1 << 20
 func selectCompression(protoVersion int, requested string) (string, error) {
 	switch {
 	case requested == "", strings.EqualFold(requested, "zstd"):
-		if protoVersion >= 2 {
+		if protoVersion >= kTsshdProtocolCompressZSTD {
 			return kCompressionZstd, nil
 		}
 		return "", nil

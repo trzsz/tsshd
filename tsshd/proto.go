@@ -156,19 +156,20 @@ type agentRequestMessage struct {
 }
 
 type startMessage struct {
-	ID     uint64               `json:",omitempty"`
-	Pty    bool                 `json:",omitempty"`
-	Shell  bool                 `json:",omitempty"`
-	Name   string               `json:",omitempty"`
-	Args   []string             `json:",omitempty"`
-	Cols   int                  `json:",omitempty"`
-	Rows   int                  `json:",omitempty"`
-	Envs   map[string]string    `json:",omitempty"`
-	X11    *x11RequestMessage   `json:",omitempty"`
-	Agent  *agentRequestMessage `json:",omitempty"`
-	Subs   string               `json:",omitempty"`
-	Attach bool                 `json:",omitempty"`
-	ErrID  uint64               `json:",omitempty"`
+	ID      uint64               `json:",omitempty"`
+	Pty     bool                 `json:",omitempty"`
+	Shell   bool                 `json:",omitempty"`
+	Command string               `json:",omitempty"`
+	Name    string               `json:",omitempty"`
+	Args    []string             `json:",omitempty"`
+	Cols    int                  `json:",omitempty"`
+	Rows    int                  `json:",omitempty"`
+	Envs    map[string]string    `json:",omitempty"`
+	X11     *x11RequestMessage   `json:",omitempty"`
+	Agent   *agentRequestMessage `json:",omitempty"`
+	Subs    string               `json:",omitempty"`
+	Attach  bool                 `json:",omitempty"`
+	ErrID   uint64               `json:",omitempty"`
 	// Compression specifies the requested session output compression algorithm.
 	Compression string `json:",omitempty"`
 }

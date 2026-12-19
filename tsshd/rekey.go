@@ -47,11 +47,6 @@ const kRekeyBytesThreshold = 1024 * 1024 * 1024 // 1G
 
 const kcpMemLayoutUnexpected = "Unexpected KCP crypto memory layout detected"
 
-// Since protocol version 3, each direction of a KCP connection is protected
-// by its own key, and both keys are bound to the client ID and to the nonce
-// announced by the client.
-const kKcpDirectionalKeysProtoVer = 3
-
 // AES-GCM with the standard nonce and tag sizes.
 const (
 	kPacketNonceSize = 12
@@ -347,7 +342,7 @@ func (r *rotatingCrypto) newGCM(secret, info []byte) (cipher.AEAD, error) {
 
 // deriveKey must be called with r.mutex held.
 func (r *rotatingCrypto) deriveKey(secret []byte) (*trafficKey, error) {
-	if r.protoVersion < kKcpDirectionalKeysProtoVer {
+	if r.protoVersion < kTsshdProtocolSeparateKeys {
 		gcm, err := r.newGCM(secret, nil)
 		if err != nil {
 			return nil, err
