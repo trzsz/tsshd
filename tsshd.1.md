@@ -1,87 +1,94 @@
-%TSSHD(1)
+% TSSHD(1)
 % Lonny Wong
-% December 24, 2026
+% December 26, 2026
+
+---
+footer: tsshd
+header: User Commands
+---
 
 # NAME
 
-tsshd A UDP-based SSH server with seamless roaming and auto-reconnect
+tsshd - A UDP-based SSH server with seamless roaming and auto-reconnect
 
 # SYNOPSIS
 
-| **tsshd** [-h|--help|-v|-V] [**\--attach** *pid*] [**\--attachable**]
-|       [**\--connect-timeout** *T*] [**\--debug**] [**\--list**] [**\--ipv4**] [**\--ipv6**] [**\--kcp**]
-|       [**\--mtu** *N*] [**\--port** *LOW*-*HIGH*] [**\--socket**] [**\--tcp**] [**\--view** *PID*.*SID*]
-|       [--] [user@]host [command...]
+| **tsshd** [**-h**|**\--help**] [**-v**|**\--version**] [**-V**]
+|       [**\--attach** *PID*] [**\--attachable**]
+|       [**\--connect-timeout** *SECONDS*] [**\--debug**]
+|       [**\--list**] [**\--ipv4**] [**\--ipv6**] [**\--kcp**]
+|       [**\--mtu** *N*] [**\--port** *LOW*-*HIGH*]
+|       [**\--socket**] [**\--tcp**] [**\--view** *PID*.*SID*]
 
 # DESCRIPTION
 
-**tsshd** supports seamless roaming across networks and IP changes, and works well on high-latency links such as cellular connections and unstable Wi-Fi.
+**tsshd** is the server component used by **tssh** in UDP mode. The **tssh** client starts **tsshd** through an SSH connection and then communicates with it over UDP.
 
-**tsshd** is inspired by 'mosh', and `tsshd` works like `mosh-server`, while `tssh --udp` works like `mosh`. 
+Inspired by **mosh**(1), **tsshd** works like **mosh-server**(1), while `tssh --udp` works like **mosh**(1).
 
-**tsshd** aims to be fully compatible with OpenSSH while providing additional capabilities:
+**tsshd** aims to remain compatible with OpenSSH while providing additional capabilities:
 
 - Survives sleep, wake, and temporary network loss.
 - Roams seamlessly across networks and IP changes.
-- Supports UDP port forwarding (Local and Remote).
+- Supports UDP port forwarding, including local and remote forwarding.
 
 # OPTIONS
 
 **-h**, **\--help**
-:	show this help message and exit
+: Show this help message and exit.
 
-**-v**
-:	show short version number and exit
+**-v**, **\--version**
+: Show the short version number and exit.
 
 **-V**
-:	show detailed version info and exit
+: Show detailed version information and exit.
 
 **\--attach** *PID*
-:	Attach to tsshd session specified by PID
+: Attach to the **tsshd** session identified by *PID*.
 
 **\--attachable**
-:	Allow another client to attach to server
+: Allow another client to attach to the server.
 
-**\--connect-timeout** *T*
-:	The timeout for tssh connecting to tsshd
+**\--connect-timeout** *SECONDS*
+: Set the timeout for the initial client connection, in seconds. The default is 10 seconds.
 
 **\--debug**
-:	Send debugging messages to the client
+: Send debugging messages to the client.
 
 **\--ipv4**
-:	UDP only listens on IPv4, ignoring IPv6
+: Use IPv4 only for the UDP listener, ignoring IPv6.
 
 **\--ipv6**
-:	UDP only listens on IPv6, ignoring IPv4
+: Use IPv6 only for the UDP listener, ignoring IPv4.
 
 **\--kcp**
-:	KCP protocol (default is QUIC protocol)
+: Use the KCP protocol. The default protocol is QUIC.
 
 **\--list**
-:	List all tsshd sessions for current user
+: List all **tsshd** sessions belonging to the current user.
 
 **\--mtu** *N*
-:	Sets the Maximum Transmission Unit (MTU)
+: Set the Maximum Transmission Unit (MTU).
 
 **\--port** *LOW*-*HIGH*
-:	UDP port range that the tsshd listens on
+: Set the UDP port range on which **tsshd** listens.
 
 **\--socket**
-:	Listen on a socket to allow reattachment
+: Listen on a socket to allow reattachment. This option takes effect only when **\--attachable** is also specified.
 
 **\--tcp**
-:	Use UDP-over-TCP to bypass UDP blocking
+: Use UDP-over-TCP to bypass networks that block UDP.
 
 **\--view** *PID*.*SID*
-:	Print the screen contents of the session
+: Print the screen contents of the specified session.
 
 # FILES
 
 `$XDG_CONFIG_HOME/tsshd/sshd_config`
-:	tsshd config file;  tsshd prefers it over the OpenSSH config, even if it is empty.
+: Per-user **tsshd** configuration file. If `XDG_CONFIG_HOME` is not set, the default path is `~/.config/tsshd/sshd_config`. When this file exists, **tsshd** uses it instead of the OpenSSH configuration file, even if it is empty.
 
 # SEE ALSO
 
-`tssh`(1), `ssh`(1), `mosh`(1)
+**tssh**(1), **ssh**(1), **mosh**(1), **mosh-server**(1)
 
-The README.md file distributed with tsshd contains the full documentation.
+The `README.md` file distributed with **tsshd** contains the full documentation.

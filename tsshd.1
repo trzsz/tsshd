@@ -1,0 +1,122 @@
+.TH "TSSHD" "1" "December 26, 2026" "tsshd" "User Commands"
+.hy
+.SH NAME
+.PP
+tsshd - A UDP-based SSH server with seamless roaming and auto-reconnect
+.SH SYNOPSIS
+.PP
+\f[B]tsshd\f[R] [\f[B]-h\f[R]|\f[B]--help\f[R]]
+[\f[B]-v\f[R]|\f[B]--version\f[R]] [\f[B]-V\f[R]]
+.PD 0
+.P
+.PD
+\ \ \ \ \ \ [\f[B]--attach\f[R] \f[I]PID\f[R]] [\f[B]--attachable\f[R]]
+.PD 0
+.P
+.PD
+\ \ \ \ \ \ [\f[B]--connect-timeout\f[R] \f[I]SECONDS\f[R]]
+[\f[B]--debug\f[R]]
+.PD 0
+.P
+.PD
+\ \ \ \ \ \ [\f[B]--list\f[R]] [\f[B]--ipv4\f[R]] [\f[B]--ipv6\f[R]]
+[\f[B]--kcp\f[R]]
+.PD 0
+.P
+.PD
+\ \ \ \ \ \ [\f[B]--mtu\f[R] \f[I]N\f[R]] [\f[B]--port\f[R]
+\f[I]LOW\f[R]-\f[I]HIGH\f[R]]
+.PD 0
+.P
+.PD
+\ \ \ \ \ \ [\f[B]--socket\f[R]] [\f[B]--tcp\f[R]] [\f[B]--view\f[R]
+\f[I]PID\f[R].\f[I]SID\f[R]]
+.SH DESCRIPTION
+.PP
+\f[B]tsshd\f[R] is the server component used by \f[B]tssh\f[R] in UDP
+mode.
+The \f[B]tssh\f[R] client starts \f[B]tsshd\f[R] through an SSH
+connection and then communicates with it over UDP.
+.PP
+Inspired by \f[B]mosh\f[R](1), \f[B]tsshd\f[R] works like
+\f[B]mosh-server\f[R](1), while \f[C]tssh --udp\f[R] works like
+\f[B]mosh\f[R](1).
+.PP
+\f[B]tsshd\f[R] aims to remain compatible with OpenSSH while providing
+additional capabilities:
+.IP \[bu] 2
+Survives sleep, wake, and temporary network loss.
+.IP \[bu] 2
+Roams seamlessly across networks and IP changes.
+.IP \[bu] 2
+Supports UDP port forwarding, including local and remote forwarding.
+.SH OPTIONS
+.TP
+\f[B]-h\f[R], \f[B]--help\f[R]
+Show this help message and exit.
+.TP
+\f[B]-v\f[R], \f[B]--version\f[R]
+Show the short version number and exit.
+.TP
+\f[B]-V\f[R]
+Show detailed version information and exit.
+.TP
+\f[B]--attach\f[R] \f[I]PID\f[R]
+Attach to the \f[B]tsshd\f[R] session identified by \f[I]PID\f[R].
+.TP
+\f[B]--attachable\f[R]
+Allow another client to attach to the server.
+.TP
+\f[B]--connect-timeout\f[R] \f[I]SECONDS\f[R]
+Set the timeout for the initial client connection, in seconds.
+The default is 10 seconds.
+.TP
+\f[B]--debug\f[R]
+Send debugging messages to the client.
+.TP
+\f[B]--ipv4\f[R]
+Use IPv4 only for the UDP listener, ignoring IPv6.
+.TP
+\f[B]--ipv6\f[R]
+Use IPv6 only for the UDP listener, ignoring IPv4.
+.TP
+\f[B]--kcp\f[R]
+Use the KCP protocol.
+The default protocol is QUIC.
+.TP
+\f[B]--list\f[R]
+List all \f[B]tsshd\f[R] sessions belonging to the current user.
+.TP
+\f[B]--mtu\f[R] \f[I]N\f[R]
+Set the Maximum Transmission Unit (MTU).
+.TP
+\f[B]--port\f[R] \f[I]LOW\f[R]-\f[I]HIGH\f[R]
+Set the UDP port range on which \f[B]tsshd\f[R] listens.
+.TP
+\f[B]--socket\f[R]
+Listen on a socket to allow reattachment.
+This option takes effect only when \f[B]--attachable\f[R] is also
+specified.
+.TP
+\f[B]--tcp\f[R]
+Use UDP-over-TCP to bypass networks that block UDP.
+.TP
+\f[B]--view\f[R] \f[I]PID\f[R].\f[I]SID\f[R]
+Print the screen contents of the specified session.
+.SH FILES
+.TP
+\f[B]\f[CB]$XDG_CONFIG_HOME/tsshd/sshd_config\f[B]\f[R]
+Per-user \f[B]tsshd\f[R] configuration file.
+If \f[C]XDG_CONFIG_HOME\f[R] is not set, the default path is
+\f[C]\[ti]/.config/tsshd/sshd_config\f[R].
+When this file exists, \f[B]tsshd\f[R] uses it instead of the OpenSSH
+configuration file, even if it is empty.
+.SH SEE ALSO
+.PP
+\f[B]tssh\f[R](1), \f[B]ssh\f[R](1), \f[B]mosh\f[R](1),
+\f[B]mosh-server\f[R](1)
+.PP
+The \f[C]README.md\f[R] file distributed with \f[B]tsshd\f[R] contains
+the full documentation.
+.SH AUTHORS
+Lonny Wong.
