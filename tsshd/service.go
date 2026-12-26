@@ -45,9 +45,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trzsz/kcp-go/v5"
 	"github.com/trzsz/quic-go"
 	"github.com/trzsz/smux"
+	"github.com/xtaci/kcp-go/v5"
 )
 
 const (
@@ -64,8 +64,6 @@ const kDefaultPortRange = "61001-61999"
 const (
 	kDefaultMTU = 1400
 
-	kQuicMinMTU = 1200
-	kQuicMaxMTU = 1452
 	// 1 /* type byte */ + 20 /* maximum connection ID length */ + 16 /* tag size */
 	kQuicShortHeaderSize = 37
 )
@@ -673,9 +671,19 @@ type quicDatagramConn struct {
 }
 
 func newQuicDatagramConn(conn *quic.Conn, initialPacketSize uint16) datagramConn {
+	packetSize := initialPacketSize
+
+	// Use the minimum for an unset size as well. quic-go defaults it to 1280,
+	// but can fall back to 1200 if the first write returns EMSGSIZE.
+	if packetSize < quic.MinInitialPacketSize {
+		packetSize = quic.MinInitialPacketSize
+	} else if packetSize > quic.MaxPacketBufferSize {
+		packetSize = quic.MaxPacketBufferSize
+	}
+
 	return &quicDatagramConn{
 		conn,
-		initialPacketSize - kQuicShortHeaderSize - kUdpForwardChannelIdSize, // Reserve 8 bytes from the MTU for the channel ID
+		packetSize - kQuicShortHeaderSize - kUdpForwardChannelIdSize, // Reserve 8 bytes from the MTU for the channel ID
 	}
 }
 

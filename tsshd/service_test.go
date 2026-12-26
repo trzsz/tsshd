@@ -36,6 +36,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/trzsz/quic-go"
 )
 
 func TestParsePortRanges(t *testing.T) {
@@ -549,6 +550,37 @@ func TestUdpListenRejectsPortTakenOnSpecificAddress(t *testing.T) {
 			require.Error(t, err)
 			require.Nil(t, conn)
 			require.Zero(t, gotPort)
+		})
+	}
+}
+
+func TestQUIC_DatagramMTU(t *testing.T) {
+	minPacketSize := uint16(quic.MinInitialPacketSize)
+	maxPacketSize := uint16(quic.MaxPacketBufferSize)
+
+	tests := []struct {
+		name     string
+		input    uint16
+		expected uint16
+	}{
+		{"unset", 0, minPacketSize},
+		{"below min", minPacketSize - 1, minPacketSize},
+		{"at min", minPacketSize, minPacketSize},
+		{"normal", 1400, 1400},
+		{"at max", maxPacketSize, maxPacketSize},
+		{"above max", maxPacketSize + 1, maxPacketSize},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conn := newQuicDatagramConn(nil, tt.input)
+			expected := tt.expected -
+				kQuicShortHeaderSize -
+				kUdpForwardChannelIdSize
+
+			if got := conn.GetMaxDatagramSize(); got != expected {
+				t.Fatalf("expected MTU %d, got %d", expected, got)
+			}
 		})
 	}
 }

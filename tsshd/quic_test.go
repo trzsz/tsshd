@@ -36,6 +36,8 @@ import (
 	"testing"
 	"time"
 	_ "unsafe"
+
+	"github.com/trzsz/quic-go"
 )
 
 //go:linkname estimateMaxPayloadSize github.com/trzsz/quic-go.estimateMaxPayloadSize
@@ -93,85 +95,13 @@ func listenRandomUDP(t *testing.T) *udpPacketConn {
 	return &udpPacketConn{conn}
 }
 
-// TestQUIC_InitialPacketSize verifies that QUIC packet size selection clamps
-// the requested MTU to the valid MTU range without mutating the shared base
-// quicConfig.
-func TestQUIC_InitialPacketSize(t *testing.T) {
-	verifyInitialPacketSize := func(requestedMTU, expectedMTU uint16) {
-		info := &ServerInfo{MTU: requestedMTU}
-		svrConn := listenRandomUDP(t)
-		defer func() { _ = svrConn.Close() }()
-		cliConn := listenRandomUDP(t)
-		defer func() { _ = cliConn.Close() }()
-
-		// Server
-		quicConfig.InitialPacketSize = 0
-		listener, serverInitialPacketSize, err := listenQUIC(svrConn, info, requestedMTU)
-		if err != nil {
-			t.Fatalf("listenQUIC failed (mtu=%d): %v", requestedMTU, err)
-		}
-
-		if serverInitialPacketSize != expectedMTU {
-			t.Fatalf("server initial packet size mismatch: requested=%d, expected=%d, got=%d", requestedMTU, expectedMTU, serverInitialPacketSize)
-		}
-		if got := quicConfig.InitialPacketSize; got != 0 {
-			t.Fatalf("shared quicConfig should not be mutated by listenQUIC, got InitialPacketSize=%d", got)
-		}
-
-		acceptDone := make(chan struct{})
-		go func() {
-			defer func() { _ = listener.Close() }()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-
-			conn, err := listener.Accept(ctx)
-			if err != nil {
-				t.Errorf("server accept failed: %v", err)
-			} else {
-				_ = conn.CloseWithError(0, "")
-			}
-			close(acceptDone)
-		}()
-
-		// Client
-		quicConfig.InitialPacketSize = 0
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		client, err := newQuicClient(ctx, &UdpClientOptions{
-			ServerInfo:  info,
-			ProxyClient: &SshUdpClient{},
-		}, cliConn, svrConn.LocalAddr())
-		cancel()
-		if err != nil {
-			t.Fatalf("newQuicClient failed (mtu=%d): %v", requestedMTU, err)
-		}
-		if got := client.forwarder.conn.GetMaxDatagramSize() + kQuicShortHeaderSize + kUdpForwardChannelIdSize; got != expectedMTU {
-			t.Fatalf("client initial packet size mismatch: requested=%d, expected=%d, got=%d", requestedMTU, expectedMTU, got)
-		}
-		<-acceptDone
-		_ = client.Close()
-
-		if got := quicConfig.InitialPacketSize; got != 0 {
-			t.Fatalf("shared quicConfig should not be mutated, got InitialPacketSize=%d", got)
-		}
-	}
-
-	// MTU below min
-	verifyInitialPacketSize(kQuicMinMTU-1, kQuicMinMTU)
-
-	// Default MTU
-	verifyInitialPacketSize(kDefaultMTU, kDefaultMTU)
-
-	// MTU above max
-	verifyInitialPacketSize(kQuicMaxMTU+1, kQuicMaxMTU)
-}
-
 // TestQUIC_ShortHeaderSize ensures that the constant kQuicShortHeaderSize
 // correctly represents the size of a QUIC short header for all supported MTU values.
 //
 // NOTE: If this test fails, it means kQuicShortHeaderSize is incorrect and
 // should be updated to match the actual short header size used by QUIC.
 func TestQUIC_ShortHeaderSize(t *testing.T) {
-	for mtu := int64(kQuicMinMTU); mtu <= kQuicMaxMTU; mtu++ {
+	for mtu := int64(quic.MinInitialPacketSize); mtu <= quic.MaxPacketBufferSize; mtu++ {
 		expected := mtu - kQuicShortHeaderSize
 		if got := estimateMaxPayloadSize(mtu); got != expected {
 			t.Fatalf(

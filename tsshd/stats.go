@@ -25,7 +25,7 @@ SOFTWARE.
 package tsshd
 
 import (
-	kcp "github.com/trzsz/kcp-go/v5"
+	kcp "github.com/xtaci/kcp-go/v5"
 )
 
 // TransportStats is a point-in-time snapshot of transport-level statistics

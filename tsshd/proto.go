@@ -38,9 +38,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/trzsz/kcp-go/v5"
 	"github.com/trzsz/quic-go"
 	"github.com/trzsz/smux"
+	"github.com/xtaci/kcp-go/v5"
 )
 
 const kNoErrorMsg = "_TSSHD_NO_ERROR_"

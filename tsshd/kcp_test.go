@@ -36,8 +36,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trzsz/kcp-go/v5"
 	"github.com/trzsz/smux"
+	"github.com/xtaci/kcp-go/v5"
 )
 
 func TestKCP_PassSaltValidation(t *testing.T) {
