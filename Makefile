@@ -1,5 +1,8 @@
-BIN_DIR := ./bin
-BIN_DST := /usr/bin
+BIN_DIR  := ./bin
+PREFIX   ?= /usr
+BIN_DST  ?= $(PREFIX)/bin
+MAN1_DST ?= $(PREFIX)/share/man/man1
+PANDOC   ?= pandoc
 
 ifdef GOOS
 	ifeq (${GOOS}, windows)
@@ -30,7 +33,7 @@ endif
 EXAMPLE_DIRS := $(patsubst %/main.go, %, $(wildcard ./examples/*/main.go))
 EXAMPLE_OUT_DIR ?= ../../bin/
 
-.PHONY: all clean test install examples ${EXAMPLE_DIRS}
+.PHONY: all clean man test install examples ${EXAMPLE_DIRS}
 
 all: ${BIN_DIR}/${TSSHD}
 
@@ -39,6 +42,11 @@ ${BIN_DIR}/${TSSHD}: $(wildcard ./cmd/tsshd/*.go ./tsshd/*.go) go.mod go.sum
 
 clean:
 	$(foreach f, $(wildcard ${BIN_DIR}/*), $(RM) $(f);)
+
+man: tsshd.1
+
+tsshd.1: tsshd.1.md
+	$(PANDOC) --standalone --to man -V pandoc-version= --output $@ $<
 
 test: EXAMPLE_OUT_DIR := ${NULL_DEVICE}
 test: ${EXAMPLE_DIRS}
@@ -53,5 +61,7 @@ ifdef WIN_TARGET
 	@echo install target is not supported for Windows
 else
 	@mkdir -p ${DESTDIR}${BIN_DST}
-	cp ${BIN_DIR}/tsshd ${DESTDIR}${BIN_DST}/
+	install -m 755 ${BIN_DIR}/tsshd ${DESTDIR}${BIN_DST}/tsshd
+	@mkdir -p ${DESTDIR}${MAN1_DST}
+	install -m 644 tsshd.1 ${DESTDIR}${MAN1_DST}/tsshd.1
 endif
