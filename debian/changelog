@@ -1,3 +1,9 @@
+tsshd (0.1.12) trusty; urgency=high
+
+  * tsshd v0.1.12
+
+ -- Lonny Wong <lonnywong@qq.com>  Sat, 26 Dec 2026 13:18:28 +0800
+
 tsshd (0.1.11) trusty; urgency=high
 
   * tsshd v0.1.11

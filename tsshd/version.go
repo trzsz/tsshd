@@ -33,7 +33,7 @@ import (
 	"strings"
 )
 
-const kTsshdVersion = "0.1.11"
+const kTsshdVersion = "0.1.12"
 
 const (
 	// kTsshdProtocol is the current tsshd protocol version.
