@@ -198,7 +198,14 @@ func (s *sshUdpServer) handleListenEvent(stream Stream) {
 	}
 	defer cleanupListener()
 
-	if err := sendSuccess(stream); err != nil { // ack ok
+	var resp listenResponse
+	laddr := listener.Addr()
+	if addr, ok := laddr.(*net.TCPAddr); ok {
+		resp.TCPAddr = addr
+	} else if addr, ok := laddr.(*net.UnixAddr); ok {
+		resp.UnixAddr = addr
+	}
+	if err := sendResponse(stream, &resp); err != nil { // ack ok
 		warning("listener [%s] [%s] ack ok failed: %v", msg.Net, msg.Addr, err)
 		return
 	}

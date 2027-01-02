@@ -73,6 +73,9 @@ type PacketListener interface {
 	// AcceptUDP waits for and returns the next incoming UDP forwarding session.
 	AcceptUDP() (PacketConn, error)
 
+	// LocalAddr returns the local network address, if known.
+	LocalAddr() net.Addr
+
 	// Close closes the listener and releases any associated resources.
 	Close() error
 }
@@ -876,7 +879,14 @@ func (s *sshUdpServer) handleListenUdpEvent(stream Stream) {
 	})
 	defer cleanupListener()
 
-	if err := sendSuccess(stream); err != nil { // ack ok
+	var resp listenUdpResponse
+	laddr := listenerConn.LocalAddr()
+	if addr, ok := laddr.(*net.UDPAddr); ok {
+		resp.UDPAddr = addr
+	} else if addr, ok := laddr.(*net.UnixAddr); ok {
+		resp.UnixAddr = addr
+	}
+	if err := sendResponse(stream, &resp); err != nil { // ack ok
 		warning("udp listener [%s] [%s] ack ok failed: %v", msg.Net, msg.Addr, err)
 		return
 	}

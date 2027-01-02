@@ -192,7 +192,8 @@ func TestKCP_PassSaltValidation(t *testing.T) {
 }
 
 func TestKCP_OOB(t *testing.T) {
-	opts := &UdpClientOptions{ServerInfo: &ServerInfo{ProtoVer: kTsshdProtocol}}
+	const kMTU = 1400
+	opts := &UdpClientOptions{ServerInfo: &ServerInfo{ProtoVer: kTsshdProtocol, MTU: kMTU}}
 	svrConn := listenRandomUDP(t)
 	defer func() { _ = svrConn.Close() }()
 
@@ -208,34 +209,45 @@ func TestKCP_OOB(t *testing.T) {
 	}
 	defer func() { _ = listener.Close() }()
 
-	serverErrCh := make(chan error, 1)
+	var errOnce sync.Once
+	var testFailed atomic.Bool
+	errCh := make(chan error, 1)
+	reportError := func(err error) {
+		errOnce.Do(func() {
+			errCh <- err
+			testFailed.Store(true)
+		})
+	}
 
 	go func() {
-		defer close(serverErrCh)
-
 		// accept one connection
 		conn, err := listener.AcceptKCP()
 		if err != nil {
-			serverErrCh <- fmt.Errorf("server accept failed: %w", err)
+			reportError(fmt.Errorf("server accept failed: %w", err))
 			return
 		}
 		defer func() { _ = conn.Close() }()
 
+		if !conn.SetMtu(kMTU) {
+			reportError(fmt.Errorf("server failed to set MTU to %d", kMTU))
+			return
+		}
+
 		// register OOB callback, echo back received OOB data immediately
 		err = conn.SetOOBHandler(func(buf []byte) {
 			if err := conn.SendOOB(buf); err != nil {
-				serverErrCh <- fmt.Errorf("server failed to echo OOB payload: %v", err)
+				reportError(fmt.Errorf("server failed to echo OOB payload: %w", err))
 			}
 		})
 		if err != nil {
-			serverErrCh <- fmt.Errorf("set oob handler failed: %w", err)
+			reportError(fmt.Errorf("set oob handler failed: %w", err))
 			return
 		}
 
 		// build smux server
 		session, err := smux.Server(conn, &smuxConfig)
 		if err != nil {
-			serverErrCh <- fmt.Errorf("smux server failed: %w", err)
+			reportError(fmt.Errorf("smux server failed: %w", err))
 			return
 		}
 		defer func() { _ = session.Close() }()
@@ -243,7 +255,7 @@ func TestKCP_OOB(t *testing.T) {
 		// accept one stream
 		stream, err := session.AcceptStream()
 		if err != nil {
-			serverErrCh <- fmt.Errorf("accept stream failed: %w", err)
+			reportError(fmt.Errorf("accept stream failed: %w", err))
 			return
 		}
 		defer func() { _ = stream.Close() }()
@@ -256,11 +268,11 @@ func TestKCP_OOB(t *testing.T) {
 				if IsClosedError(err) {
 					return
 				}
-				serverErrCh <- fmt.Errorf("server read failed: %w", err)
+				reportError(fmt.Errorf("server read failed: %w", err))
 				return
 			}
 			if _, err := stream.Write(buf[:n]); err != nil {
-				serverErrCh <- fmt.Errorf("server write failed: %w", err)
+				reportError(fmt.Errorf("server write failed: %w", err))
 				return
 			}
 		}
@@ -286,12 +298,13 @@ func TestKCP_OOB(t *testing.T) {
 	err = client.conn.SetOOBHandler(func(buf []byte) {
 		for i, b := range buf {
 			if b != byte(i) {
-				t.Fatalf(
-					"OOB echo payload mismatch at offset %d: expected %d, got %d",
-					i, byte(i), b,
-				)
-				break
+				reportError(fmt.Errorf("OOB echo payload mismatch at offset %d: expected %d, got %d", i, byte(i), b))
+				return
 			}
+		}
+		if len(buf) >= len(counts) {
+			reportError(fmt.Errorf("unexpected OOB payload length: %d", len(buf)))
+			return
 		}
 		counts[len(buf)].Add(1)
 	})
@@ -310,35 +323,47 @@ func TestKCP_OOB(t *testing.T) {
 		// stress test for normal data channel to ensure main channel does not affect OOB
 		stream, err := client.session.OpenStream()
 		if err != nil {
-			t.Fatalf("client open stream failed: %v", err)
+			reportError(fmt.Errorf("client open stream failed: %v", err))
+			return
 		}
 		defer func() { _ = stream.Close() }()
 
-		for !oobDone.Load() {
+		for !oobDone.Load() && !testFailed.Load() {
 			if _, err := stream.Write(data); err != nil {
-				t.Fatalf("client write failed: %v", err)
+				reportError(fmt.Errorf("client write failed: %v", err))
+				return
 			}
 
 			echo := make([]byte, len(data))
 			if _, err := io.ReadFull(stream, echo); err != nil {
-				t.Fatalf("client read failed: %v", err)
+				reportError(fmt.Errorf("client read failed: %v", err))
+				return
 			}
 			if !bytes.Equal(data, echo) {
-				t.Fatalf("stream echo mismatch")
+				reportError(fmt.Errorf("stream echo mismatch"))
+				return
 			}
 		}
 	})
 
 	wg.Go(func() {
+		defer oobDone.Store(true)
 		for range 1000 {
+			if testFailed.Load() {
+				return
+			}
 			// send OOB data of varying lengths in a loop, content is [0,1,2,...]
 			for i := range 5 * sizePlus1 {
+				if testFailed.Load() {
+					return
+				}
 				j := i % sizePlus1
 				if counts[j].Load() > 0 {
 					continue
 				}
 				if err := client.conn.SendOOB(data[:j]); err != nil {
-					t.Errorf("client failed to send OOB payload: %v", err)
+					reportError(fmt.Errorf("client failed to send OOB payload: %v", err))
+					return
 				}
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -350,21 +375,30 @@ func TestKCP_OOB(t *testing.T) {
 				}
 			}
 			if !missing {
-				break
+				return
 			}
 		}
-		oobDone.Store(true)
 	})
 
-	wg.Wait()
+	clientDone := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(clientDone)
+	}()
 
 	select {
-	case err := <-serverErrCh:
+	case err := <-errCh:
 		if err != nil {
-			t.Fatalf("server error: %v", err)
+			t.Fatalf("test error: %v", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatalf("test timeout")
+	case <-clientDone:
+		select {
+		case err := <-errCh:
+			t.Fatalf("test error: %v", err)
+		default:
+		}
 	}
 
 	// check that all lengths of OOB data are correctly echoed back

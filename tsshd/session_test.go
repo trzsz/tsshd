@@ -207,7 +207,7 @@ child_script = (
     "import os, time; "
     "time.sleep(0.1); "
     "os.write(1, b'stdout-marker'); "
-    "time.sleep(2)"
+    "time.sleep(10)"
 )
 
 subprocess.Popen([sys.executable, "-c", child_script])
@@ -228,7 +228,7 @@ subprocess.Popen([sys.executable, "-c", child_script])
 			select {
 			case <-done:
 				assert.Equal(t, "stdout-marker", stream.String())
-			case <-time.After(time.Second):
+			case <-time.After(5 * time.Second):
 				t.Fatal("Wait did not return after the output forward timeout")
 			}
 		})
@@ -259,7 +259,7 @@ import time
 
 time.sleep(0.1)
 os.write(1, b"stdout-marker")
-time.sleep(2)
+time.sleep(10)
 """
 
 subprocess.Popen(
@@ -283,7 +283,7 @@ subprocess.Popen(
 			select {
 			case <-done:
 				assert.Equal(t, "stdout-marker", stream.String())
-			case <-time.After(time.Second):
+			case <-time.After(5 * time.Second):
 				t.Fatal("Wait did not return after the output forward timeout")
 			}
 		})

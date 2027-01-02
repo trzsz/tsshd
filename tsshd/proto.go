@@ -224,6 +224,16 @@ type listenMessage struct {
 	Addr string `json:",omitempty"`
 }
 
+type listenResponse struct {
+	errorMessage
+	TCPAddr  *net.TCPAddr  `json:",omitempty"`
+	UnixAddr *net.UnixAddr `json:",omitempty"`
+}
+
+func (d *listenResponse) getErrorMessage() *errorMessage {
+	return &d.errorMessage
+}
+
 type acceptMessage struct {
 	ID uint64 `json:",omitempty"`
 }
@@ -242,6 +252,16 @@ type dialUdpResponse struct {
 type listenUdpMessage struct {
 	Net  string `json:",omitempty"`
 	Addr string `json:",omitempty"`
+}
+
+type listenUdpResponse struct {
+	errorMessage
+	UDPAddr  *net.UDPAddr  `json:",omitempty"`
+	UnixAddr *net.UnixAddr `json:",omitempty"`
+}
+
+func (d *listenUdpResponse) getErrorMessage() *errorMessage {
+	return &d.errorMessage
 }
 
 type acceptUdpMessage struct {

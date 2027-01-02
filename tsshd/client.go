@@ -567,6 +567,7 @@ func (c *SshUdpClient) Listen(network, addr string) (net.Listener, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), c.connectTimeout)
 	defer cancel()
 
+	var resp listenResponse
 	stream, err := c.newStream(ctx, "listen", func(stream Stream) error {
 		msg := listenMessage{
 			Net:  network,
@@ -576,7 +577,7 @@ func (c *SshUdpClient) Listen(network, addr string) (net.Listener, error) {
 			return fmt.Errorf("send listen message failed: %w", err)
 		}
 
-		return recvError(stream)
+		return recvResponse(stream, &resp)
 	})
 
 	if err != nil {
@@ -584,7 +585,7 @@ func (c *SshUdpClient) Listen(network, addr string) (net.Listener, error) {
 	}
 
 	c.exitWG.Add(1)
-	return &sshUdpListener{client: c, stream: stream}, nil
+	return &sshUdpListener{client: c, stream: stream, tcpAddr: resp.TCPAddr, unixAddr: resp.UnixAddr}, nil
 }
 
 // ListenUDP requests the remote peer to open a UDP listening endpoint on addr
@@ -592,6 +593,7 @@ func (c *SshUdpClient) ListenUDP(network, addr string) (PacketListener, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), c.connectTimeout)
 	defer cancel()
 
+	var resp listenUdpResponse
 	stream, err := c.newStream(ctx, "listen-udp", func(stream Stream) error {
 		msg := listenUdpMessage{
 			Net:  network,
@@ -601,7 +603,7 @@ func (c *SshUdpClient) ListenUDP(network, addr string) (PacketListener, error) {
 			return fmt.Errorf("send listen udp message failed: %w", err)
 		}
 
-		return recvError(stream)
+		return recvResponse(stream, &resp)
 	})
 
 	if err != nil {
@@ -609,7 +611,7 @@ func (c *SshUdpClient) ListenUDP(network, addr string) (PacketListener, error) {
 	}
 
 	c.exitWG.Add(1)
-	return &sshUdpPacketListener{client: c, stream: stream}, nil
+	return &sshUdpPacketListener{client: c, stream: stream, udpAddr: resp.UDPAddr, unixAddr: resp.UnixAddr}, nil
 }
 
 // HandleChannelOpen returns a channel on which NewChannel requests
@@ -1567,9 +1569,11 @@ func (s *SshUdpSession) Attach(id uint64) error {
 }
 
 type sshUdpListener struct {
-	client *SshUdpClient
-	stream Stream
-	closed atomic.Bool
+	client   *SshUdpClient
+	stream   Stream
+	closed   atomic.Bool
+	tcpAddr  *net.TCPAddr
+	unixAddr *net.UnixAddr
 }
 
 func (l *sshUdpListener) Accept() (net.Conn, error) {
@@ -1606,6 +1610,12 @@ func (l *sshUdpListener) Close() error {
 }
 
 func (l *sshUdpListener) Addr() net.Addr {
+	if l.tcpAddr != nil {
+		return l.tcpAddr
+	}
+	if l.unixAddr != nil {
+		return l.unixAddr
+	}
 	return nil
 }
 
@@ -1727,9 +1737,11 @@ func (c *sshUdpPacketConn) Close() error {
 }
 
 type sshUdpPacketListener struct {
-	client *SshUdpClient
-	stream Stream
-	closed atomic.Bool
+	client   *SshUdpClient
+	stream   Stream
+	closed   atomic.Bool
+	udpAddr  *net.UDPAddr
+	unixAddr *net.UnixAddr
 }
 
 func (l *sshUdpPacketListener) AcceptUDP() (PacketConn, error) {
@@ -1760,6 +1772,16 @@ func (l *sshUdpPacketListener) AcceptUDP() (PacketConn, error) {
 
 	l.client.exitWG.Add(1)
 	return &sshUdpPacketConn{packetConn: conn, client: l.client}, nil
+}
+
+func (l *sshUdpPacketListener) LocalAddr() net.Addr {
+	if l.udpAddr != nil {
+		return l.udpAddr
+	}
+	if l.unixAddr != nil {
+		return l.unixAddr
+	}
+	return nil
 }
 
 func (l *sshUdpPacketListener) Close() error {
